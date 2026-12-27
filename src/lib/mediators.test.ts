@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { contactForOrder, filterMediators, followUpMediatorPhone, mediatorSuggestionTree, mergeMediatorSuggestions, otherNameError, planMediatorSave, settingsSaveError, type MediatorRecord } from './mediators.ts';
+import { contactForOrder, filterMediators, foldableMediator, followUpMediatorPhone, mediatorSuggestionTree, mergeMediatorSuggestions, otherNameError, otherNameSuggestions, planMediatorSave, settingsSaveError, type MediatorRecord } from './mediators.ts';
 
 const anil: MediatorRecord = {
   id: '1',
@@ -252,5 +252,30 @@ describe('other names', () => {
 
   it('followUpMediatorPhone finds the number through an other name', () => {
     assert.equal(followUpMediatorPhone({ mediatorName: 'Vaishu' }, list), '919876543210');
+  });
+});
+
+describe('adding an other name in Settings', () => {
+  const akash: MediatorRecord = { id: 'a', name: 'Akash Ravani', nameKey: 'akash ravani', phoneDisplay: '+91 91234 56789', phoneNormalized: '919123456789', otherNames: [] };
+  const mood: MediatorRecord = { id: 'm', name: 'Mood Off', nameKey: 'mood off', phoneDisplay: '', phoneNormalized: '', otherNames: [] };
+  const riya: MediatorRecord = { id: 'r', name: 'Riya Deals Group', nameKey: 'riya deals group', phoneDisplay: '+91 99887 76655', phoneNormalized: '919988776655', otherNames: [] };
+  const list = [akash, mood, riya];
+
+  it('a separate entry with no number can be folded in', () => {
+    assert.equal(foldableMediator(list, 'a', 'mood off')?.id, 'm');
+  });
+  it('an entry with a number is never folded', () => {
+    assert.equal(foldableMediator(list, 'a', 'Riya Deals Group'), undefined);
+  });
+  it('an entry that already has other names is not folded', () => {
+    assert.equal(foldableMediator([akash, { ...mood, otherNames: ['MO'] }], 'a', 'Mood Off'), undefined);
+  });
+  it('suggests separate entries without a number first, then names from orders', () => {
+    const s = otherNameSuggestions(list, 'a', ['Moody Deals', 'Akash Ravani', 'Mood Off', 'Riya Deals Group'], 'mo');
+    assert.deepEqual(s, [{ name: 'Mood Off', foldId: 'm' }, { name: 'Moody Deals' }]);
+  });
+  it('never suggests the mediator itself or names another mediator has', () => {
+    const s = otherNameSuggestions(list, 'a', ['akash ravani', 'riya deals group'], '');
+    assert.deepEqual(s.map((x) => x.name), ['Mood Off']);
   });
 });

@@ -48,6 +48,62 @@ export function contactForOrder<T extends Pick<MediatorRecord, 'id' | 'name' | '
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/**
+ * A separate saved entry that is only a name (no number, no other names), so it
+ * can be folded into another mediator as an other name and then removed, e.g.
+ * a "Mood Off" entry going under "Akash Ravani". Entries with a number are never
+ * folded, so no number is lost.
+ */
+export function foldableMediator<T extends MediatorRecord>(list: readonly T[], contactId: string, name: string): T | undefined {
+  const key = mediatorNameKey(name);
+  if (!key) return undefined;
+  return list.find((m) => m.id !== contactId
+    && (m.nameKey || mediatorNameKey(m.name)) === key
+    && !m.phoneNormalized
+    && (m.otherNames || []).length === 0);
+}
+
+export interface OtherNameSuggestion {
+  name: string;
+  /** Set when the name is a separate saved entry that will be folded in and removed. */
+  foldId?: string;
+}
+
+/**
+ * Names to suggest while adding an other name: separate saved entries without a
+ * number first, then names written on orders that no saved mediator has yet.
+ */
+export function otherNameSuggestions(
+  list: readonly MediatorRecord[],
+  contactId: string,
+  orderNames: readonly string[],
+  query: string,
+  limit = 6,
+): OtherNameSuggestion[] {
+  const q = query.trim().toLowerCase();
+  const contact = list.find((m) => m.id === contactId);
+  const own = new Set(contact ? contactNameKeys(contact) : []);
+  const taken = new Set(list.flatMap((m) => contactNameKeys(m)));
+  const seen = new Set<string>();
+  const out: OtherNameSuggestion[] = [];
+  const hit = (n: string) => !q || n.toLowerCase().includes(q);
+  for (const m of list) {
+    if (m.id === contactId || m.phoneNormalized || (m.otherNames || []).length) continue;
+    const key = m.nameKey || mediatorNameKey(m.name);
+    if (!key || own.has(key) || seen.has(key) || !hit(m.name)) continue;
+    seen.add(key);
+    out.push({ name: m.name, foldId: m.id });
+  }
+  for (const raw of orderNames) {
+    const name = collapseMediatorName(raw);
+    const key = mediatorNameKey(name);
+    if (!key || taken.has(key) || seen.has(key) || !hit(name)) continue;
+    seen.add(key);
+    out.push({ name });
+  }
+  return out.slice(0, limit);
+}
+
 /** Why a new other name can't be added, or null when it can. */
 export function otherNameError(list: readonly MediatorRecord[], contactId: string, name: string): string | null {
   const clean = collapseMediatorName(name);
