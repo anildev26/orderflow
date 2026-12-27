@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { createClient } from '@/lib/supabase';
 import { useOrderStore } from '@/store/useOrderStore';
+import { useMediatorStore } from '@/store/useMediatorStore';
+import { byContact } from '@/lib/followUpBoard';
 import { STATUS_LABELS, type Order } from '@/types/order';
 import ThemeToggle from '@/components/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
@@ -77,6 +79,8 @@ export default function ArchivePage() {
   const reopenOrder = useOrderStore((s) => s.reopenOrder);
   const restoreFollowUp = useOrderStore((s) => s.restoreFollowUp);
   const editPaymentDetails = useOrderStore((s) => s.editPaymentDetails);
+  const savedMediators = useMediatorStore((s) => s.mediators);
+  const ensureMediators = useMediatorStore((s) => s.ensureLoaded);
   const { user: authUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -98,6 +102,8 @@ export default function ArchivePage() {
       void loadMonthly();
       void loadOrderSheet();
       void loadFiltersSheet();
+      // Saved mediators let the mediator filter treat their other names as one person. Loaded after the page shows.
+      void ensureMediators().catch(() => {});
     }, 0);
     return () => window.clearTimeout(idle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,12 +121,13 @@ export default function ArchivePage() {
   // ── Data: everything below works on orders already in memory, so typing and filtering never wait. ──
   const archived = useMemo(() => orders.filter(isArchived), [orders]);
   const searched = useMemo(() => archived.filter((o) => matchesArchiveSearch(o, query)), [archived, query]);
-  const filtered = useMemo(() => searched.filter((o) => matchesArchiveFilters(o, filters, today)), [searched, filters, today]);
+  const grouping = useMemo(() => byContact(savedMediators), [savedMediators]);
+  const filtered = useMemo(() => searched.filter((o) => matchesArchiveFilters(o, filters, today, grouping)), [searched, filters, today, grouping]);
   const totals = useMemo(() => totalsOf(filtered), [filtered]);
   const list = useMemo(() => sortArchived(filtered.filter((o) => matchesStatus(o, filters.status)), filters.sort), [filtered, filters.status, filters.sort]);
 
   const platforms = useMemo(() => platformOptions(archived), [archived]);
-  const mediators = useMemo(() => nameOptions(archived, 'mediator'), [archived]);
+  const mediators = useMemo(() => nameOptions(archived, 'mediator', grouping), [archived, grouping]);
   const reviewers = useMemo(() => nameOptions(archived, 'reviewer'), [archived]);
   const banks = useMemo(() => bankOptions(archived), [archived]);
   const bankNames = useMemo(() => banks.filter((b) => b.key !== '__none__').map((b) => b.name), [banks]);
@@ -150,8 +157,8 @@ export default function ArchivePage() {
 
   const countFor = useCallback(
     (f: ArchiveFilters) =>
-      searched.filter((o) => matchesArchiveFilters(o, f, today) && (tab === 'monthly' ? isPaid(o) : matchesStatus(o, f.status))).length,
-    [searched, today, tab],
+      searched.filter((o) => matchesArchiveFilters(o, f, today, grouping) && (tab === 'monthly' ? isPaid(o) : matchesStatus(o, f.status))).length,
+    [searched, today, tab, grouping],
   );
 
   const clearAll = () => {

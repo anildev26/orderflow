@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { filterMediators, followUpMediatorPhone, mergeMediatorSuggestions, planMediatorSave, settingsSaveError, type MediatorRecord } from './mediators.ts';
+import { contactForOrder, filterMediators, followUpMediatorPhone, mediatorSuggestionTree, mergeMediatorSuggestions, otherNameError, planMediatorSave, settingsSaveError, type MediatorRecord } from './mediators.ts';
 
 const anil: MediatorRecord = {
   id: '1',
@@ -172,5 +172,85 @@ describe('mergeMediatorSuggestions', () => {
       phoneDisplay: '',
       phoneNormalized: '',
     }]);
+  });
+});
+
+describe('other names', () => {
+  const vaish: MediatorRecord = { id: 'v', name: 'Vaishnavi', nameKey: 'vaishnavi', phoneDisplay: '+91 98765 43210', phoneNormalized: '919876543210', otherNames: ['Vaishu'] };
+  const akash: MediatorRecord = { id: 'a', name: 'Akash Ravani', nameKey: 'akash ravani', phoneDisplay: '+91 91234 56789', phoneNormalized: '919123456789', otherNames: [] };
+  const list = [vaish, akash];
+
+  it('contactForOrder: the linked contact first, then any of its names', () => {
+    assert.equal(contactForOrder({ mediatorId: 'a', mediatorName: 'Vaishu' }, list)?.id, 'a');
+    assert.equal(contactForOrder({ mediatorName: ' vaishu ' }, list)?.id, 'v');
+    assert.equal(contactForOrder({ mediatorName: 'Vaishnavi' }, list)?.id, 'v');
+    assert.equal(contactForOrder({ mediatorName: 'Mood Off' }, list), undefined);
+    assert.equal(contactForOrder({ mediatorId: 'gone', mediatorName: 'Vaishu' }, list)?.id, 'v');
+  });
+
+  it('contactForOrder does not guess a name two contacts share', () => {
+    const twin = { ...akash, id: 'b', otherNames: ['Vaishu'] };
+    assert.equal(contactForOrder({ mediatorName: 'Vaishu' }, [vaish, twin]), undefined);
+  });
+
+  it('otherNameError', () => {
+    assert.equal(otherNameError(list, 'a', 'Mood Off'), null);
+    assert.equal(otherNameError(list, 'a', 'vaishu'), 'vaishu is already another name of Vaishnavi');
+    assert.equal(otherNameError(list, 'a', 'VAISHNAVI'), 'Vaishnavi is already a saved mediator');
+    assert.equal(otherNameError(list, 'v', 'Vaishu'), 'Already one of their names');
+    assert.equal(otherNameError(list, 'v', 'vaishnavi'), 'That is already the main name');
+    assert.equal(otherNameError(list, 'v', '  '), 'Enter a name');
+  });
+
+  it('settingsSaveError blocks a main name that is another contact’s other name', () => {
+    assert.match(settingsSaveError(list, 'Vaishu', '') || '', /another name of Vaishnavi/);
+    assert.match(settingsSaveError(list, 'Vaishu', vaish.phoneNormalized, 'v') || '', /Remove it there first/);
+  });
+
+  it('suggestion tree lists other names under their contact', () => {
+    const t = mediatorSuggestionTree(list, ['Vaishu', 'Riya'], 'vais');
+    assert.deepEqual(t.map((s) => [s.name, s.otherNameOf ?? null]), [['Vaishnavi', null], ['Vaishu', 'Vaishnavi']]);
+    // Typing the other name still shows the contact with the name under it.
+    const t2 = mediatorSuggestionTree(list, [], 'vaishu');
+    assert.deepEqual(t2.map((s) => s.name), ['Vaishnavi', 'Vaishu']);
+    assert.equal(t2[1].id, 'v');
+    assert.equal(t2[1].phoneDisplay, '+91 98765 43210');
+    // A name only seen on orders is still offered.
+    assert.deepEqual(mediatorSuggestionTree(list, ['Riya'], 'ri').map((s) => s.name), ['Riya']);
+    // By number.
+    assert.deepEqual(mediatorSuggestionTree(list, [], '91234').map((s) => s.name), ['Akash Ravani']);
+  });
+
+  it('planMediatorSave: picking an other name links with that name', () => {
+    const plan = planMediatorSave({ name: 'Vaishu', phoneInput: '98765 43210', saveToList: false, pickedId: 'v', list });
+    assert.equal(plan.action, 'link');
+    assert.equal(plan.action === 'link' && plan.name, 'Vaishu');
+  });
+
+  it('planMediatorSave: a new name confirmed as the same person is added', () => {
+    const plan = planMediatorSave({ name: 'Mood Off', phoneInput: '9123456789', saveToList: true, pickedId: null, list, otherNameOfId: 'a' });
+    assert.deepEqual(plan.action === 'add-other-name' && [plan.mediator.id, plan.name], ['a', 'Mood Off']);
+  });
+
+  it('planMediatorSave: without the confirmation the number is still blocked', () => {
+    assert.equal(planMediatorSave({ name: 'Mood Off', phoneInput: '9123456789', saveToList: true, pickedId: null, list }).action, 'blocked');
+  });
+
+  it('planMediatorSave: confirmation for another number is ignored', () => {
+    assert.equal(planMediatorSave({ name: 'Mood Off', phoneInput: '9000000001', saveToList: true, pickedId: null, list, otherNameOfId: 'a' }).action, 'create');
+  });
+
+  it('planMediatorSave: an other name typed with the number links', () => {
+    const plan = planMediatorSave({ name: 'vaishu', phoneInput: '+91 98765 43210', saveToList: true, pickedId: null, list });
+    assert.equal(plan.action === 'link' && plan.mediator.id, 'v');
+  });
+
+  it('planMediatorSave: a saved name typed without a number links to it', () => {
+    const plan = planMediatorSave({ name: 'Vaishu', phoneInput: '', saveToList: true, pickedId: null, list });
+    assert.equal(plan.action === 'link' && plan.mediator.id, 'v');
+  });
+
+  it('followUpMediatorPhone finds the number through an other name', () => {
+    assert.equal(followUpMediatorPhone({ mediatorName: 'Vaishu' }, list), '919876543210');
   });
 });

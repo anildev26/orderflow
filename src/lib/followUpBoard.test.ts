@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  BY_NAME,
   MAX_ORDERS_PER_MESSAGE,
   NO_MEDIATOR_KEY,
   buildMediatorMessage,
+  byContact,
   groupByMediator,
   inView,
   matchesFollowUpSearch,
@@ -183,5 +185,41 @@ describe('matchesFollowUpSearch', () => {
     assert.equal(matchesFollowUpSearch(list[0], 'ravi'), true);
     assert.equal(matchesFollowUpSearch(list[0], 'nothing'), false);
     assert.equal(matchesFollowUpSearch(list[0], '  '), true);
+  });
+});
+
+describe('grouping by saved mediator', () => {
+  const contacts = [
+    { id: 'v', name: 'Vaishnavi', nameKey: 'vaishnavi', otherNames: ['Vaishu'] },
+    { id: 'a', name: 'Akash Ravani', nameKey: 'akash ravani', otherNames: ['Mood Off'] },
+  ];
+  const fu = (id: string, mediatorName: string, mediatorId: string | null = null) => ({
+    id, orderId: `OD${id}`, platform: 'amazon' as const, productName: 'P', mediatorName, mediatorId, reviewerName: 'R',
+    totalAmount: 1000, sellerLess: 100, commissionAmount: null, nextReminderDate: '2026-12-01', refundFormFilledDate: '2026-11-01', reminderCount: 0,
+  });
+  const list = [fu('1', 'Vaishnavi', 'v'), fu('2', 'Vaishu', 'v'), fu('3', 'vaishu'), fu('4', 'Mood Off'), fu('5', 'Riya'), fu('6', '')];
+  const g = byContact(contacts);
+
+  it('puts every name of a mediator in one group, labelled with the main name', () => {
+    const groups = groupByMediator(list, '2026-12-27', g);
+    const v = groups.find((x) => x.name === 'Vaishnavi');
+    assert.equal(v?.orders.length, 3);
+    assert.deepEqual(v?.otherNames, ['Vaishu']);
+    assert.equal(groups.find((x) => x.name === 'Akash Ravani')?.orders.length, 1);
+    assert.equal(groups.find((x) => x.name === 'Riya')?.orders.length, 1);
+    assert.equal(groups[groups.length - 1].key, NO_MEDIATOR_KEY);
+  });
+
+  it('chips use the main name', () => {
+    const chips = mediatorChips(list, g);
+    assert.deepEqual(chips.find((c) => c.label === 'Vaishnavi')?.count, 3);
+    assert.equal(chips.some((c) => c.label === 'Vaishu'), false);
+  });
+
+  it('without saved mediators it groups by name as before', () => {
+    assert.equal(byContact([]), BY_NAME);
+    const groups = groupByMediator(list, '2026-12-27');
+    assert.equal(groups.find((x) => x.name === 'Vaishnavi')?.orders.length, 1);
+    assert.equal(groups.find((x) => x.name.toLowerCase() === 'vaishu')?.orders.length, 2);
   });
 });

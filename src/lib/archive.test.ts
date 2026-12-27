@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Order } from '../types/order.ts';
+import { byContact } from './followUpBoard.ts';
 import {
   DEFAULT_FILTERS,
   NO_BANK_KEY,
@@ -222,5 +223,24 @@ describe('reopen', () => {
     );
     assert.deepEqual(reopenedReminder({ reminderStatus: 'scheduled', nextReminderDate: '2026-12-01' }), {});
     assert.deepEqual(reopenedReminder({ reminderStatus: 'stopped' }), {});
+  });
+});
+
+describe('mediator filter with other names', () => {
+  const g = byContact([{ id: 'v', name: 'Vaishnavi', nameKey: 'vaishnavi', otherNames: ['Vaishu'] }]);
+  const a = order({ mediatorName: 'Vaishnavi', mediatorId: 'v' });
+  const b = order({ mediatorName: 'Vaishu' });
+  const c = order({ mediatorName: 'Riya' });
+  it('lists one option for the mediator with the other name noted', () => {
+    const opts = nameOptions([a, b, c], 'mediator', g);
+    const v = opts.find((o) => o.name === 'Vaishnavi');
+    assert.equal(v?.count, 2);
+    assert.deepEqual(v?.otherNames, ['Vaishu']);
+    assert.deepEqual(suggestNames(opts, 'vaishu').map((o) => o.name), ['Vaishnavi']);
+  });
+  it('filtering by the mediator finds orders under every name', () => {
+    const key = nameOptions([a, b, c], 'mediator', g).find((o) => o.name === 'Vaishnavi')!.key;
+    const f = { ...DEFAULT_FILTERS, mediator: key };
+    assert.deepEqual([a, b, c].filter((o) => matchesArchiveFilters(o, f, TODAY, g)).map((o) => o.id), [a.id, b.id]);
   });
 });

@@ -40,7 +40,10 @@ export function MediatorCard({
       <div className="flex items-start gap-2.5">
         <span className="w-9 h-9 rounded-full bg-violet-500/15 text-violet-500 grid place-items-center text-xs font-bold flex-shrink-0">{initials(group.name)}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-text-primary break-words">{group.name}</p>
+          <p className="text-sm font-semibold text-text-primary break-words">
+            {group.name}
+            {group.otherNames.length > 0 && <span className="ml-1.5 text-xs font-normal text-text-muted">also {group.otherNames.join(', ')}</span>}
+          </p>
           <p className="text-[11px] text-text-muted break-words">{scoreText(score, group.key)}</p>
         </div>
         <span

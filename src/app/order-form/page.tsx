@@ -97,6 +97,7 @@ export default function OrderFormPage() {
   const [submitting, setSubmitting] = useState(false);
   const mediators = useMediatorStore((s) => s.mediators);
   const addMediator = useMediatorStore((s) => s.addMediator);
+  const addOtherName = useMediatorStore((s) => s.addOtherName);
   const reviewers = useReviewerStore((s) => s.reviewers);
   const addReviewer = useReviewerStore((s) => s.addReviewer);
   const [mediator, setMediator] = useState<MediatorFieldValue>({
@@ -104,6 +105,7 @@ export default function OrderFormPage() {
     phoneInput: '',
     mediatorId: null,
     saveToList: true,
+    otherNameOfId: null,
   });
   const [reviewer, setReviewer] = useState<ReviewerFieldValue>({
     name: '',
@@ -151,6 +153,8 @@ export default function OrderFormPage() {
         pickedId: mediator.mediatorId,
         list: mediators,
         create: addMediator,
+        otherNameOfId: mediator.otherNameOfId ?? null,
+        addOtherName,
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Check the mediator number');
@@ -206,7 +210,7 @@ export default function OrderFormPage() {
     setDealMode('seller_less');
     setSellerLessMode('inr');
     setSellerLessPercentInput('');
-    setMediator({ name: '', phoneInput: '', mediatorId: null, saveToList: true });
+    setMediator({ name: '', phoneInput: '', mediatorId: null, saveToList: true, otherNameOfId: null });
     setReviewer({ name: '', reviewerId: null, saveToList: true });
     setForm({
       platform: '',

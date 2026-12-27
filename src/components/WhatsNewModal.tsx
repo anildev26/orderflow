@@ -12,6 +12,36 @@ interface WhatsNewModalProps {
 
 const CHANGELOG = [
   {
+    version: 'v1.1.24',
+    date: 'Dec 2026',
+    items: [
+      { type: 'new', text: 'A mediator can now have other names. If Vaishnavi sometimes asks you to write "Vaishu", save Vaishu under Vaishnavi: both share her WhatsApp number, and each order keeps the name the mediator asked for.' },
+      { type: 'new', text: 'In the order form, typing a mediator\'s name shows their main name with their other names listed under it. Pick the one for this order and the number fills in.' },
+      { type: 'new', text: 'If you type a new name with a number that\'s already saved, the form asks if it\'s the same person. Tap Yes and the name is added under that mediator in Account Settings.' },
+      { type: 'new', text: 'Account Settings → Mediators shows each mediator\'s other names. Add or remove names there, and link earlier orders written with those names in one tap. Linking only adds the mediator\'s number to those orders; the name on them stays the same.' },
+      { type: 'improvement', text: 'Follow-ups and the Archive mediator filter treat all of a mediator\'s names as one person, so you get one group and one WhatsApp message for all their orders.' },
+      { type: 'improvement', text: 'Renaming a mediator can keep the old name as another name, so older orders still find them.' },
+    ],
+  },
+  {
+    version: 'v1.1.23',
+    date: 'Nov 2026',
+    items: [
+      { type: 'fix', text: 'Changing the seller\'s less or commission in Edit Details and then pressing Update Order no longer puts the old amount back.' },
+      { type: 'fix', text: 'Update Order and Edit Details show "Saving…" and can\'t be saved twice by a double tap.' },
+      { type: 'fix', text: 'Tapping outside Update Order or Edit Details no longer throws away what you typed. You\'re asked before anything is discarded.' },
+      { type: 'fix', text: 'On phones, the New Order button no longer covers the buttons of the last order on the Dashboard.' },
+      { type: 'fix', text: 'Edit Details stops you from giving an order an ID you already use for another order.' },
+      { type: 'improvement', text: 'Order cards show the full order ID, product, reviewer and mediator name instead of cutting them off.' },
+      { type: 'improvement', text: 'The mediator message is easier to rely on: text-only messages get a Message button, the message stays visible after you save a refund form link, links ending in a full stop or bracket open correctly, and a product link is never called the refund form. Copy the message with one tap.' },
+      { type: 'improvement', text: 'The Dashboard opens much faster on slow internet. Your orders show first, and automatic status changes are saved in the background.' },
+      { type: 'improvement', text: 'The Dashboard shows 30 orders at a time and loads more as you scroll. Platform tabs list only the platforms you have active orders on.' },
+      { type: 'fix', text: 'If your orders fail to load, the Dashboard shows a Try again button instead of "No orders found".' },
+      { type: 'fix', text: 'Copy for WhatsApp tells you when your phone blocked the copy, instead of saying it worked.' },
+      { type: 'fix', text: 'The CSV export keeps product names with quotes or commas in one cell, and Excel shows ₹ and Hindi text correctly.' },
+    ],
+  },
+  {
     version: 'v1.1.22',
     date: 'Nov 2026',
     items: [

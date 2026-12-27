@@ -219,7 +219,10 @@ function NamePicker({
                   }}
                   className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-sm text-text-primary hover:bg-dashboard-card-hover"
                 >
-                  <span className="break-words min-w-0">{o.name}</span>
+                  <span className="break-words min-w-0">
+                    {o.name}
+                    {o.otherNames && o.otherNames.length > 0 && <span className="ml-1.5 text-xs text-text-muted">also {o.otherNames.join(', ')}</span>}
+                  </span>
                   <span className="text-xs text-text-muted whitespace-nowrap">{o.count} order{o.count === 1 ? '' : 's'}</span>
                 </button>
               </li>

@@ -5,6 +5,7 @@
 
 import { expectedRefund, type Order, type OrderStatus, type ReminderStatus } from '../types/order.ts';
 import { mediatorNameKey } from './mediators.ts';
+import { BY_NAME, NO_MEDIATOR_KEY, type MediatorGrouping } from './followUpBoard.ts';
 
 export type ArchiveStatusFilter = 'all' | 'paid' | 'cancelled';
 export type ArchiveRange = 'any' | 'this_month' | 'last_month' | 'last_3_months' | 'this_year' | 'custom';
@@ -56,6 +57,7 @@ type A = Pick<
   | 'productName'
   | 'brandName'
   | 'mediatorName'
+  | 'mediatorId'
   | 'reviewerName'
   | 'paymentBank'
   | 'replacementOrderId'
@@ -152,17 +154,23 @@ export interface NameOption {
   key: string;
   name: string;
   count: number;
+  /** For a saved mediator: other names used on its orders. */
+  otherNames?: string[];
 }
 
-/** Distinct names on these orders, most used first; the most common spelling is shown. */
-export function nameOptions(orders: A[], field: 'mediator' | 'reviewer'): NameOption[] {
+/**
+ * Distinct names on these orders, most used first; the most common spelling is
+ * shown. For mediators, pass a contact grouping so a saved mediator's other
+ * names ("Vaishu") count under the mediator ("Vaishnavi").
+ */
+export function nameOptions(orders: A[], field: 'mediator' | 'reviewer', g: MediatorGrouping = BY_NAME): NameOption[] {
   const map = new Map<string, { count: number; spellings: Map<string, number> }>();
   for (const o of orders) {
     const raw = (field === 'mediator' ? o.mediatorName : o.reviewerName) || '';
     const name = raw.trim().replace(/\s+/g, ' ');
     if (!name) continue;
-    const key = field === 'mediator' ? mediatorNameKey(name) : reviewerKey(name);
-    if (!key) continue;
+    const key = field === 'mediator' ? g.keyOf(o) : reviewerKey(name);
+    if (!key || key === NO_MEDIATOR_KEY) continue;
     const e = map.get(key) ?? { count: 0, spellings: new Map() };
     e.count++;
     e.spellings.set(name, (e.spellings.get(name) || 0) + 1);
@@ -170,8 +178,11 @@ export function nameOptions(orders: A[], field: 'mediator' | 'reviewer'): NameOp
   }
   return [...map.entries()]
     .map(([key, e]) => {
-      const name = [...e.spellings.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
-      return { key, name, count: e.count };
+      const spellings = [...e.spellings.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n]) => n);
+      const label = field === 'mediator' ? g.labelOf(key) : undefined;
+      const name = label ?? spellings[0];
+      const others = spellings.filter((n) => mediatorNameKey(n) !== mediatorNameKey(name));
+      return { key, name, count: e.count, ...(others.length ? { otherNames: others } : {}) };
     })
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
@@ -183,9 +194,9 @@ export function suggestNames(options: NameOption[], text: string, limit = 6): Na
   const starts: NameOption[] = [];
   const contains: NameOption[] = [];
   for (const o of options) {
-    const n = o.name.toLowerCase();
-    if (n.startsWith(q) || n.split(' ').some((w) => w.startsWith(q))) starts.push(o);
-    else if (n.includes(q)) contains.push(o);
+    const names = [o.name, ...(o.otherNames || [])].map((x) => x.toLowerCase());
+    if (names.some((n) => n.startsWith(q) || n.split(' ').some((w) => w.startsWith(q)))) starts.push(o);
+    else if (names.some((n) => n.includes(q))) contains.push(o);
   }
   return [...starts, ...contains].slice(0, limit);
 }
@@ -254,7 +265,7 @@ export function rangeBounds(f: Pick<ArchiveFilters, 'range' | 'from' | 'to'>, to
 }
 
 /** Every filter except status, so the status chips can show counts. */
-export function matchesArchiveFilters(o: A, f: ArchiveFilters, today: string): boolean {
+export function matchesArchiveFilters(o: A, f: ArchiveFilters, today: string, g: MediatorGrouping = BY_NAME): boolean {
   const { from, to } = rangeBounds(f, today);
   if (from || to) {
     const d = archiveDateOf(o);
@@ -262,7 +273,7 @@ export function matchesArchiveFilters(o: A, f: ArchiveFilters, today: string): b
     if (to && d > to) return false;
   }
   if (f.platforms.length && !f.platforms.includes(o.platform)) return false;
-  if (f.mediator && mediatorNameKey(o.mediatorName || '') !== f.mediator) return false;
+  if (f.mediator && g.keyOf(o) !== f.mediator) return false;
   if (f.reviewer && reviewerKey(o.reviewerName || '') !== f.reviewer) return false;
   if (f.banks.length) {
     if (!isPaid(o)) return false;
