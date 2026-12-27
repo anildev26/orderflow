@@ -12,6 +12,18 @@ interface WhatsNewModalProps {
 
 const CHANGELOG = [
   {
+    version: 'v1.1.24',
+    date: 'Dec 2026',
+    items: [
+      { type: 'new', text: 'A mediator can now have other names. If Vaishnavi sometimes asks you to write "Vaishu", save Vaishu under Vaishnavi: both share her WhatsApp number, and each order keeps the name the mediator asked for.' },
+      { type: 'new', text: 'In the order form, typing a mediator\'s name shows their main name with their other names listed under it. Pick the one for this order and the number fills in.' },
+      { type: 'new', text: 'If you type a new name with a number that\'s already saved, the form asks if it\'s the same person. Tap Yes and the name is added under that mediator in Account Settings.' },
+      { type: 'new', text: 'Account Settings → Mediators shows each mediator\'s other names. Add or remove names there, and link earlier orders written with those names in one tap. Linking only adds the mediator\'s number to those orders; the name on them stays the same.' },
+      { type: 'improvement', text: 'Follow-ups and the Archive mediator filter treat all of a mediator\'s names as one person, so you get one group and one WhatsApp message for all their orders.' },
+      { type: 'improvement', text: 'Renaming a mediator can keep the old name as another name, so older orders still find them.' },
+    ],
+  },
+  {
     version: 'v1.1.23',
     date: 'Nov 2026',
     items: [

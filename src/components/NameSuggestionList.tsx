@@ -7,6 +7,10 @@ export interface NameSuggestionItem {
   key: string;
   name: string;
   phoneDisplay?: string;
+  /** Shown indented under the row above, e.g. another name of the mediator above. */
+  child?: boolean;
+  /** Small text under the name, e.g. "other name of Vaishnavi". */
+  note?: string;
 }
 
 export function suggestionOptionKey(id: string | null, nameKey: string): string {
@@ -101,10 +105,16 @@ export function NameSuggestionList({
               if (moved.current) return;
               onPick(index);
             }}
-            className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-3 hover:bg-accent-blue/10 ${index === activeIndex ? 'bg-accent-blue/15' : ''}`}
+            className={`w-full py-2.5 text-left text-sm flex items-center justify-between gap-3 hover:bg-accent-blue/10 ${item.child ? 'pl-7 pr-3' : 'px-3'} ${index === activeIndex ? 'bg-accent-blue/15' : ''}`}
           >
-            <span className="truncate">{item.name}</span>
-            {item.phoneDisplay ? (
+            <span className="min-w-0 flex items-start gap-1.5">
+              {item.child && <span className="text-text-muted flex-shrink-0" aria-hidden="true">↳</span>}
+              <span className="min-w-0">
+                <span className="block break-words">{item.name}</span>
+                {item.note ? <span className="block text-[11px] text-text-muted break-words">{item.note}</span> : null}
+              </span>
+            </span>
+            {item.phoneDisplay && !item.child ? (
               <span className="text-xs text-text-muted flex-shrink-0">{item.phoneDisplay}</span>
             ) : null}
           </button>

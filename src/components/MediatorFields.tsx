@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMediatorStore } from '@/store/useMediatorStore';
 import { normalizeIndianMobile, PHONE_CHECK_MESSAGE } from '@/lib/phone';
 import {
-  filterMediators,
+  contactHasName,
+  contactNameKeys,
   mediatorNameKey,
-  mergeMediatorSuggestions,
+  mediatorSuggestionTree,
   sameNameOtherNumbers,
   type MediatorSuggestion,
 } from '@/lib/mediators';
@@ -19,6 +20,11 @@ export interface MediatorFieldValue {
   phoneInput: string;
   mediatorId: string | null;
   saveToList: boolean;
+  /**
+   * Set when the user confirmed the name is another name of this saved
+   * contact (same number). On save the name is added under that contact.
+   */
+  otherNameOfId?: string | null;
 }
 
 export function MediatorFields({
@@ -34,6 +40,7 @@ export function MediatorFields({
 }) {
   const mediators = useMediatorStore((s) => s.mediators);
   const ensureLoaded = useMediatorStore((s) => s.ensureLoaded);
+  const otherNamesReady = useMediatorStore((s) => s.otherNamesReady);
   const { mediatorNames } = useOrderContactNames();
   const [suggesting, setSuggesting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -55,18 +62,22 @@ export function MediatorFields({
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [suggesting, browsing]);
 
-  const suggestions = useMemo(
-    () => mergeMediatorSuggestions(mediators, mediatorNames),
-    [mediators, mediatorNames],
-  );
+  // Saved mediators with their other names listed under them, then names seen only on orders.
   const filtered = useMemo(
-    () => filterMediators(suggestions, value.name),
-    [suggestions, value.name],
+    () => mediatorSuggestionTree(mediators, mediatorNames, value.name),
+    [mediators, mediatorNames, value.name],
   );
   const savedMatches = useMemo(
-    () => filterMediators(mediators, browseQuery),
+    () => mediatorSuggestionTree(mediators, [], browseQuery),
     [mediators, browseQuery],
   );
+  const toItem = (s: MediatorSuggestion) => ({
+    key: s.otherNameOf ? `${s.id}-other-${s.nameKey.replace(/[^a-z0-9]+/gi, '-')}` : suggestionOptionKey(s.id, s.nameKey),
+    name: s.name,
+    phoneDisplay: s.phoneDisplay,
+    child: !!s.otherNameOf,
+    note: s.otherNameOf ? `other name of ${s.otherNameOf}` : undefined,
+  });
   const activeIndex = nav.name === value.name && nav.index >= 0 && nav.index < filtered.length ? nav.index : -1;
   const showList = shouldShowNameSuggestions(value.name, filtered.length, suggesting);
 
@@ -74,14 +85,23 @@ export function MediatorFields({
   const phoneNormalized = parsed.ok && !parsed.empty ? parsed.normalized : '';
   const picked = value.mediatorId ? mediators.find((m) => m.id === value.mediatorId) : undefined;
   const unchangedPick = !!picked
-    && picked.nameKey === mediatorNameKey(value.name)
+    && contactHasName(picked, value.name)
     && picked.phoneNormalized === phoneNormalized;
-  const blocked = !unchangedPick && value.saveToList && parsed.ok && !parsed.empty
-    ? mediators.find((m) => m.phoneNormalized === phoneNormalized && m.nameKey !== mediatorNameKey(value.name))
+  // The number belongs to a saved mediator saved under another name.
+  const numberOwner = !unchangedPick && value.name.trim() && parsed.ok && !parsed.empty
+    ? mediators.find((m) => m.phoneNormalized === phoneNormalized && !contactHasName(m, value.name))
     : undefined;
+  const confirmedOther = numberOwner && value.otherNameOfId === numberOwner.id ? numberOwner : undefined;
+  // Another saved mediator already uses this name: it can't also be this one's other name.
+  const nameTakenElsewhere = numberOwner
+    ? mediators.some((m) => m.id !== numberOwner.id && contactNameKeys(m).includes(mediatorNameKey(value.name)))
+    : false;
+  const canAskSamePerson = !!numberOwner && otherNamesReady && !nameTakenElsewhere;
+  const askSamePerson = canAskSamePerson && value.saveToList && !confirmedOther;
+  const blocked = numberOwner && value.saveToList && !canAskSamePerson ? numberOwner : undefined;
   const otherNumbers = useMemo(
-    () => (!blocked && !unchangedPick ? sameNameOtherNumbers(mediators, value.name, phoneNormalized) : []),
-    [blocked, unchangedPick, mediators, value.name, phoneNormalized],
+    () => (!numberOwner && !unchangedPick ? sameNameOtherNumbers(mediators, value.name, phoneNormalized) : []),
+    [numberOwner, unchangedPick, mediators, value.name, phoneNormalized],
   );
 
   const label = tone === 'form'
@@ -111,11 +131,13 @@ export function MediatorFields({
 
   const pick = (suggestion: MediatorSuggestion) => {
     if (suggestion.id) {
+      // A saved mediator or one of their other names: the order gets the name picked, linked to the contact.
       onChange({
         name: suggestion.name,
         phoneInput: suggestion.phoneDisplay || '',
         mediatorId: suggestion.id,
         saveToList: false,
+        otherNameOfId: null,
       });
     } else {
       onChange({
@@ -123,6 +145,7 @@ export function MediatorFields({
         phoneInput: '',
         mediatorId: null,
         saveToList: true,
+        otherNameOfId: null,
       });
     }
     dismissSuggestions.cancel();
@@ -158,7 +181,7 @@ export function MediatorFields({
         aria-expanded={showList}
         aria-controls={showList ? `${idPrefix}-suggestions` : undefined}
         aria-autocomplete="list"
-        aria-activedescendant={showList && activeIndex >= 0 ? `${idPrefix}-option-${suggestionOptionKey(filtered[activeIndex].id, filtered[activeIndex].nameKey)}` : undefined}
+        aria-activedescendant={showList && activeIndex >= 0 ? `${idPrefix}-option-${toItem(filtered[activeIndex]).key}` : undefined}
         className={input}
         onBlur={(event) => {
           const next = event.relatedTarget;
@@ -167,7 +190,7 @@ export function MediatorFields({
         }}
         onChange={(e) => {
           const nextName = e.target.value;
-          onChange({ ...value, name: nextName, mediatorId: null, saveToList: true });
+          onChange({ ...value, name: nextName, mediatorId: null, saveToList: true, otherNameOfId: null });
           if (nextName.trim()) openSuggestions();
           else closeSuggestions();
         }}
@@ -185,11 +208,7 @@ export function MediatorFields({
           idPrefix={idPrefix}
           tone={tone}
           activeIndex={activeIndex}
-          items={filtered.map((suggestion) => ({
-            key: suggestionOptionKey(suggestion.id, suggestion.nameKey),
-            name: suggestion.name,
-            phoneDisplay: suggestion.phoneDisplay,
-          }))}
+          items={filtered.map(toItem)}
           onGestureStart={dismissSuggestions.onGestureStart}
           onGestureEnd={dismissSuggestions.onGestureEnd}
           onPick={(index) => {
@@ -223,12 +242,8 @@ export function MediatorFields({
               idPrefix={`${idPrefix}-saved`}
               tone={tone}
               framed={false}
-              activeIndex={savedMatches.findIndex((mediator) => mediator.id === value.mediatorId)}
-              items={savedMatches.map((mediator) => ({
-                key: mediator.id,
-                name: mediator.name,
-                phoneDisplay: mediator.phoneDisplay,
-              }))}
+              activeIndex={savedMatches.findIndex((s) => s.id === value.mediatorId && s.nameKey === mediatorNameKey(value.name))}
+              items={savedMatches.map(toItem)}
               onPick={(index) => pick(savedMatches[index])}
             />
           )}
@@ -249,11 +264,12 @@ export function MediatorFields({
           phoneInput: e.target.value,
           mediatorId: null,
           saveToList: value.mediatorId ? true : value.saveToList,
+          otherNameOfId: null,
         })}
       />
       {!parsed.ok && <p className="text-xs text-accent-red mt-1">{PHONE_CHECK_MESSAGE}</p>}
 
-      {!unchangedPick && (
+      {!unchangedPick && !confirmedOther && (
         <label className="mt-2 flex items-center gap-2 text-xs text-text-secondary">
           <input
             type="checkbox"
@@ -279,7 +295,40 @@ export function MediatorFields({
           </button>
         </div>
       )}
-      {!blocked && otherNumbers.length > 0 && (
+      {askSamePerson && numberOwner && (
+        <div role="group" aria-label="Same person?" className="mt-2 rounded-lg border border-accent-blue/30 bg-accent-blue/10 px-3 py-2.5 text-xs text-text-secondary space-y-2">
+          <p>
+            This number is saved as <b className="text-text-primary">{numberOwner.name}</b>. Is it the same person, using the name{' '}
+            <b className="text-text-primary">{value.name.trim()}</b> on this order?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onChange({ ...value, otherNameOfId: numberOwner.id })}
+              className="px-3 py-1.5 rounded-lg bg-accent-blue text-white font-semibold"
+            >
+              Yes, add {value.name.trim()} under {numberOwner.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ ...value, saveToList: false, otherNameOfId: null })}
+              className="px-3 py-1.5 rounded-lg border border-dashboard-border bg-dashboard-card text-text-secondary font-semibold"
+            >
+              No, different person
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmedOther && (
+        <div className="mt-2 rounded-lg border border-accent-green/30 bg-accent-green/10 px-3 py-2 text-xs text-accent-green space-y-1">
+          <p className="font-semibold">✓ {value.name.trim()} will be saved as another name of {confirmedOther.name}</p>
+          <p className="text-text-secondary">This order keeps the name {value.name.trim()} and uses {confirmedOther.name}&apos;s number. You can see it in Account Settings → Mediators.</p>
+          <button type="button" onClick={() => onChange({ ...value, otherNameOfId: null })} className="font-semibold text-accent-blue hover:underline">
+            Change
+          </button>
+        </div>
+      )}
+      {!numberOwner && otherNumbers.length > 0 && (
         <p className="text-xs text-text-muted mt-1">You also have {otherNumbers[0].name} with another number.</p>
       )}
     </div>
@@ -298,5 +347,6 @@ export function mediatorFieldsFromOrder(order: {
       : order.mediatorPhone) : '',
     mediatorId: order.mediatorId ?? null,
     saveToList,
+    otherNameOfId: null,
   };
 }

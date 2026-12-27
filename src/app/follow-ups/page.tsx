@@ -14,11 +14,11 @@ import { fmtDate, todayStr } from '@/lib/followup';
 import { followUpMediatorPhone } from '@/lib/mediators';
 import { addWorkingDays, countWorkingDays, workingDaysLabel } from '@/lib/workingDays';
 import {
+  byContact,
   groupByMediator,
   inView,
   matchesFollowUpSearch,
   mediatorChips,
-  mediatorKeyOf,
   mediatorScore,
   platformChips,
   rupees,
@@ -109,13 +109,15 @@ export default function FollowUpsPage() {
     () => inView(followUps, view, today).filter((o) => matchesFollowUpSearch(o, search)),
     [followUps, view, today, search],
   );
+  // One group per saved mediator, whichever of their names an order uses.
+  const grouping = useMemo(() => byContact(mediators), [mediators]);
   const medChips = useMemo(
-    () => mediatorChips(platformFilter === 'all' ? inScope : inScope.filter((o) => o.platform === platformFilter)),
-    [inScope, platformFilter],
+    () => mediatorChips(platformFilter === 'all' ? inScope : inScope.filter((o) => o.platform === platformFilter), grouping),
+    [inScope, platformFilter, grouping],
   );
   const platChips = useMemo(
-    () => platformChips(mediatorFilter === 'all' ? inScope : inScope.filter((o) => mediatorKeyOf(o) === mediatorFilter)),
-    [inScope, mediatorFilter],
+    () => platformChips(mediatorFilter === 'all' ? inScope : inScope.filter((o) => grouping.keyOf(o) === mediatorFilter)),
+    [inScope, mediatorFilter, grouping],
   );
   // A chosen filter that no longer matches anything on screen quietly falls back to All.
   const activeMediator = mediatorFilter !== 'all' && medChips.some((c) => c.key === mediatorFilter) ? mediatorFilter : 'all';
@@ -123,19 +125,19 @@ export default function FollowUpsPage() {
 
   const visible = useMemo(() => {
     let l = inScope;
-    if (activeMediator !== 'all') l = l.filter((o) => mediatorKeyOf(o) === activeMediator);
+    if (activeMediator !== 'all') l = l.filter((o) => grouping.keyOf(o) === activeMediator);
     if (activePlatform !== 'all') l = l.filter((o) => o.platform === activePlatform);
-    return sortFollowUps(l, sort);
-  }, [inScope, activeMediator, activePlatform, sort]);
+    return sortFollowUps(l, sort, grouping);
+  }, [inScope, activeMediator, activePlatform, sort, grouping]);
 
-  const groups = useMemo(() => groupByMediator(visible, today), [visible, today]);
+  const groups = useMemo(() => groupByMediator(visible, today, grouping), [visible, today, grouping]);
   // The message sheet always lists everything still waiting with that mediator, due or not.
-  const allGroups = useMemo(() => groupByMediator(followUps, today), [followUps, today]);
+  const allGroups = useMemo(() => groupByMediator(followUps, today, grouping), [followUps, today, grouping]);
   const scores = useMemo(() => {
     const m = new Map<string, ReturnType<typeof mediatorScore>>();
-    for (const g of allGroups) m.set(g.key, mediatorScore(orders, g.key, countWorkingDays));
+    for (const g of allGroups) m.set(g.key, mediatorScore(orders, g.key, countWorkingDays, grouping));
     return m;
-  }, [allGroups, orders]);
+  }, [allGroups, orders, grouping]);
 
   const phoneFor = useCallback((o: Order) => followUpMediatorPhone(o, mediators), [mediators]);
   const groupPhone = (g: MediatorGroup<Order>) => {

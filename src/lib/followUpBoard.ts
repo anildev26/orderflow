@@ -5,7 +5,7 @@
 // Working-day maths is passed in, so this file stays independent of the calendar code.
 
 import { expectedRefund, type Order } from '../types/order.ts';
-import { mediatorNameKey } from './mediators.ts';
+import { contactForOrder, mediatorNameKey, type MediatorRecord } from './mediators.ts';
 
 export type FollowUpView = 'due' | 'upcoming' | 'all';
 export type FollowUpSort = 'overdue' | 'amount' | 'mediator';
@@ -18,7 +18,7 @@ export const SCORE_MIN_PAID = 3;
 /** Default refund timeline in working days, same as DEFAULT_REFUND_TIMELINE_DAYS. */
 export const DEFAULT_TIMELINE_DAYS = 60;
 
-type FU = Pick<Order, 'id' | 'orderId' | 'platform' | 'productName' | 'mediatorName' | 'reviewerName' | 'totalAmount' | 'sellerLess' | 'commissionAmount' | 'nextReminderDate' | 'refundFormFilledDate' | 'reminderCount'>;
+type FU = Pick<Order, 'id' | 'orderId' | 'platform' | 'productName' | 'mediatorName' | 'mediatorId' | 'reviewerName' | 'totalAmount' | 'sellerLess' | 'commissionAmount' | 'nextReminderDate' | 'refundFormFilledDate' | 'reminderCount'>;
 
 export const PLATFORM_TITLE: Record<string, string> = {
   flipkart: 'Flipkart', amazon: 'Amazon', meesho: 'Meesho', myntra: 'Myntra',
@@ -53,6 +53,50 @@ export function mediatorKeyOf(o: Pick<Order, 'mediatorName'>): string {
   return mediatorNameKey(o.mediatorName || '') || NO_MEDIATOR_KEY;
 }
 
+type KeyedOrder = Pick<Order, 'mediatorName'> & { mediatorId?: string | null };
+
+/** How orders are put together by mediator, and what each group is called. */
+export interface MediatorGrouping {
+  keyOf: (o: KeyedOrder) => string;
+  /** The saved contact's primary name for a contact group; undefined for a name-only group. */
+  labelOf: (key: string) => string | undefined;
+}
+
+const CONTACT_PREFIX = 'contact:';
+
+/** Default: by the name written on the order, as before saved contacts had other names. */
+export const BY_NAME: MediatorGrouping = { keyOf: mediatorKeyOf, labelOf: () => undefined };
+
+/**
+ * Orders of one saved contact are one group, whichever of its names (primary
+ * or other) the order uses. Orders with no saved contact still group by name.
+ */
+export function byContact(list: readonly Pick<MediatorRecord, 'id' | 'name' | 'nameKey' | 'otherNames'>[]): MediatorGrouping {
+  if (list.length === 0) return BY_NAME;
+  const names = new Map(list.map((m) => [CONTACT_PREFIX + m.id, m.name]));
+  return {
+    keyOf: (o) => {
+      const c = contactForOrder(o, list);
+      return c ? CONTACT_PREFIX + c.id : mediatorKeyOf(o);
+    },
+    labelOf: (key) => names.get(key),
+  };
+}
+
+/** Other spellings used on a group's orders besides its label, e.g. ["Vaishu"] for Vaishnavi. */
+function otherNamesUsed(names: readonly string[], label: string): string[] {
+  const seen = new Set([mediatorNameKey(label)]);
+  const out: string[] = [];
+  for (const raw of names) {
+    const n = tidyName(raw || '');
+    const k = mediatorNameKey(n);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(n);
+  }
+  return out;
+}
+
 function tidyName(name: string): string {
   return name.replace(/\s+/g, ' ').trim();
 }
@@ -83,16 +127,16 @@ export interface Chip {
   count: number;
 }
 
-export function mediatorChips(list: readonly Pick<Order, 'mediatorName'>[]): Chip[] {
+export function mediatorChips(list: readonly KeyedOrder[], g: MediatorGrouping = BY_NAME): Chip[] {
   const groups = new Map<string, string[]>();
   for (const o of list) {
-    const k = mediatorKeyOf(o);
+    const k = g.keyOf(o);
     const arr = groups.get(k) ?? [];
     arr.push(o.mediatorName || '');
     groups.set(k, arr);
   }
   return [...groups.entries()]
-    .map(([key, names]) => ({ key, label: key === NO_MEDIATOR_KEY ? 'No mediator' : preferredName(names), count: names.length }))
+    .map(([key, names]) => ({ key, label: key === NO_MEDIATOR_KEY ? 'No mediator' : g.labelOf(key) ?? preferredName(names), count: names.length }))
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
@@ -110,18 +154,20 @@ export function matchesFollowUpSearch(o: Pick<Order, 'orderId' | 'productName' |
   return [o.orderId, o.productName, o.mediatorName, o.reviewerName].some((v) => (v || '').toLowerCase().includes(q));
 }
 
-export function sortFollowUps<T extends FU>(list: readonly T[], sort: FollowUpSort): T[] {
+export function sortFollowUps<T extends FU>(list: readonly T[], sort: FollowUpSort, g: MediatorGrouping = BY_NAME): T[] {
   const byDate = (a: T, b: T) => (a.nextReminderDate || '').localeCompare(b.nextReminderDate || '');
   const copy = [...list];
   if (sort === 'amount') return copy.sort((a, b) => refundOf(b) - refundOf(a) || byDate(a, b));
   if (sort === 'mediator') {
     return copy.sort((a, b) => {
-      const ka = mediatorKeyOf(a);
-      const kb = mediatorKeyOf(b);
+      const ka = g.keyOf(a);
+      const kb = g.keyOf(b);
       if (ka === kb) return byDate(a, b);
       if (ka === NO_MEDIATOR_KEY) return 1;
       if (kb === NO_MEDIATOR_KEY) return -1;
-      return ka.localeCompare(kb);
+      const la = (g.labelOf(ka) ?? a.mediatorName ?? '').toLowerCase();
+      const lb = (g.labelOf(kb) ?? b.mediatorName ?? '').toLowerCase();
+      return la.localeCompare(lb) || ka.localeCompare(kb);
     });
   }
   return copy.sort(byDate);
@@ -166,12 +212,14 @@ export interface MediatorGroup<T extends FU = FU> {
   dueCount: number;
   dueAmount: number;
   totalAmount: number;
+  /** Other names used on this group's orders, e.g. ["Vaishu"] in Vaishnavi's group. */
+  otherNames: string[];
 }
 
-export function groupByMediator<T extends FU>(list: readonly T[], today: string): MediatorGroup<T>[] {
+export function groupByMediator<T extends FU>(list: readonly T[], today: string, g: MediatorGrouping = BY_NAME): MediatorGroup<T>[] {
   const map = new Map<string, T[]>();
   for (const o of list) {
-    const k = mediatorKeyOf(o);
+    const k = g.keyOf(o);
     const arr = map.get(k) ?? [];
     arr.push(o);
     map.set(k, arr);
@@ -190,13 +238,16 @@ export function groupByMediator<T extends FU>(list: readonly T[], today: string)
         dueAmount += amt;
       }
     }
+    const used = sorted.map((o) => o.mediatorName || '');
+    const name = key === NO_MEDIATOR_KEY ? 'No mediator' : g.labelOf(key) ?? preferredName(used);
     groups.push({
       key,
-      name: key === NO_MEDIATOR_KEY ? 'No mediator' : preferredName(sorted.map((o) => o.mediatorName || '')),
+      name,
       orders: sorted,
       dueCount,
       dueAmount,
       totalAmount,
+      otherNames: key === NO_MEDIATOR_KEY ? [] : otherNamesUsed(used, name),
     });
   }
   return groups.sort((a, b) => {
@@ -217,15 +268,16 @@ export interface MediatorScore {
 }
 
 export function mediatorScore(
-  allOrders: readonly Pick<Order, 'status' | 'mediatorName' | 'refundFormFilledDate' | 'paymentReceivedDate' | 'refundTimelineDays'>[],
+  allOrders: readonly (Pick<Order, 'status' | 'mediatorName' | 'refundFormFilledDate' | 'paymentReceivedDate' | 'refundTimelineDays'> & { mediatorId?: string | null })[],
   key: string,
   workingDaysBetween: (from: string, to: string) => number,
+  g: MediatorGrouping = BY_NAME,
 ): MediatorScore | null {
   if (key === NO_MEDIATOR_KEY) return null;
   const days: number[] = [];
   let onTime = 0;
   for (const o of allOrders) {
-    if (o.status !== 'payment_received' || mediatorKeyOf(o) !== key) continue;
+    if (o.status !== 'payment_received' || g.keyOf(o) !== key) continue;
     const from = o.refundFormFilledDate;
     const to = o.paymentReceivedDate;
     if (!from || !to || to < from) continue;

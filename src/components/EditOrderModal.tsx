@@ -45,6 +45,7 @@ export default function EditOrderModal({ order, onClose, onSaved }: EditOrderMod
   const [sellerLessPercentInput, setSellerLessPercentInput] = useState(order.sellerLessPercent != null ? String(order.sellerLessPercent) : '');
   const mediators = useMediatorStore((s) => s.mediators);
   const addMediator = useMediatorStore((s) => s.addMediator);
+  const addOtherName = useMediatorStore((s) => s.addOtherName);
   const reviewers = useReviewerStore((s) => s.reviewers);
   const addReviewer = useReviewerStore((s) => s.addReviewer);
   const [mediator, setMediator] = useState<MediatorFieldValue>(() => mediatorFieldsFromOrder(order, false));
@@ -57,7 +58,7 @@ export default function EditOrderModal({ order, onClose, onSaved }: EditOrderMod
   const [commissionInput, setCommissionInput] = useState(order.commissionAmount != null ? String(order.commissionAmount) : '');
 
   // Everything the user can change, as one string, to tell whether anything was edited.
-  const snapshot = JSON.stringify([form, sellerLessMode, sellerLessPercentInput, isCommission, commissionInput, mediator.name, mediator.phoneInput, mediator.mediatorId, mediator.saveToList, reviewer.name, reviewer.reviewerId, reviewer.saveToList]);
+  const snapshot = JSON.stringify([form, sellerLessMode, sellerLessPercentInput, isCommission, commissionInput, mediator.name, mediator.phoneInput, mediator.mediatorId, mediator.saveToList, mediator.otherNameOfId ?? null, reviewer.name, reviewer.reviewerId, reviewer.saveToList]);
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot !== initialSnapshot;
   const requestClose = () => {
@@ -128,6 +129,8 @@ export default function EditOrderModal({ order, onClose, onSaved }: EditOrderMod
         pickedId: mediator.mediatorId,
         list: mediators,
         create: addMediator,
+        otherNameOfId: mediator.otherNameOfId ?? null,
+        addOtherName,
       });
     } catch (err) {
       setSaving(false);
