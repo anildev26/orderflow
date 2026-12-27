@@ -42,13 +42,6 @@ interface OrderStore {
   reopenOrder: (id: string) => Promise<Order>;
   /** Fix the paid date or bank of a paid order. */
   editPaymentDetails: (id: string, paymentReceivedDate: string, paymentBank: string) => Promise<void>;
-  /**
-   * Link earlier orders written with one of a mediator's names (and not linked
-   * to any saved mediator yet) to that mediator. Only the link and the
-   * mediator's WhatsApp number are added; the name on each order stays as it
-   * is. Returns how many orders were linked.
-   */
-  linkOrdersToMediator: (orderIds: string[], mediatorId: string, mediatorPhone: string | null) => Promise<number>;
   exportData: () => string;
   importData: (jsonString: string) => Promise<boolean>;
   importFromTemplate: (rows: Array<Partial<Order> & { orderId: string }>) => Promise<{
@@ -488,27 +481,6 @@ export const useOrderStore = create<OrderStore>()((set, get) => ({
     if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentReceivedDate)) throw new Error('Pick the date you received the payment.');
     if (paymentReceivedDate > todayStr()) throw new Error('The paid date cannot be in the future.');
     await get().editOrder(id, { paymentReceivedDate, paymentBank: paymentBank.trim().slice(0, 60) });
-  },
-
-  linkOrdersToMediator: async (orderIds, mediatorId, mediatorPhone) => {
-    const ids = orderIds.filter((id) => {
-      const o = get().orders.find((x) => x.id === id);
-      return !!o && !o.mediatorId;
-    });
-    if (ids.length === 0) return 0;
-    const supabase = createClient();
-    const patch: Record<string, unknown> = { mediator_id: mediatorId };
-    if (mediatorPhone) patch.mediator_phone = mediatorPhone;
-    // Only orders that are still unlinked, so a link made meanwhile is never replaced.
-    const { error } = await supabase.from('orders').update(patch).in('id', ids).is('mediator_id', null);
-    if (error) throw new Error(error.message);
-    const set_ = new Set(ids);
-    set((state) => ({
-      orders: state.orders.map((o) =>
-        set_.has(o.id) ? { ...o, mediatorId, ...(mediatorPhone ? { mediatorPhone } : {}), updatedAt: new Date().toISOString() } : o
-      ),
-    }));
-    return ids.length;
   },
 
   // Stop all future reminders for this order (refund complete / no longer needed).

@@ -3,19 +3,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useMediatorStore, OTHER_NAMES_SETUP_MESSAGE } from '@/store/useMediatorStore';
-import { useOrderStore } from '@/store/useOrderStore';
 import { normalizeIndianMobile, PHONE_CHECK_MESSAGE } from '@/lib/phone';
 import {
   collapseMediatorName,
-  contactForOrder,
   contactNameKeys,
   filterMediators,
+  foldableMediator,
   mediatorNameKey,
   otherNameError,
+  otherNameSuggestions,
   settingsSaveError,
   type MediatorRecord,
 } from '@/lib/mediators';
 import { toastWithUndo } from '@/app/follow-ups/_components/ui';
+import { useOrderContactNames } from '@/hooks/useOrderContactNames';
 
 const btnSm = 'px-2.5 py-1.5 text-xs rounded-lg border border-dashboard-border bg-dashboard-bg text-text-secondary';
 
@@ -28,10 +29,6 @@ export default function MediatorsPanel() {
   const addOtherName = useMediatorStore((s) => s.addOtherName);
   const removeOtherName = useMediatorStore((s) => s.removeOtherName);
   const otherNamesReady = useMediatorStore((s) => s.otherNamesReady);
-  const orders = useOrderStore((s) => s.orders);
-  const ordersReady = useOrderStore((s) => s.initialized);
-  const fetchOrders = useOrderStore((s) => s.fetchOrders);
-  const linkOrdersToMediator = useOrderStore((s) => s.linkOrdersToMediator);
 
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
@@ -47,8 +44,6 @@ export default function MediatorsPanel() {
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => { void ensureLoaded(); }, [ensureLoaded]);
-  // Orders are needed only to offer linking earlier orders; load them in the background.
-  useEffect(() => { if (!ordersReady) void fetchOrders(); }, [ordersReady, fetchOrders]);
 
   // Search also finds a mediator by any of their other names.
   const visible = useMemo(() => {
@@ -57,23 +52,6 @@ export default function MediatorsPanel() {
     const byMain = new Set(filterMediators(mediators, query).map((m) => m.id));
     return mediators.filter((m) => byMain.has(m.id) || (m.otherNames || []).some((n) => n.toLowerCase().includes(q)));
   }, [mediators, query]);
-
-  // Earlier orders written with one of a mediator's names but not linked to any saved mediator.
-  const unlinked = useMemo(() => {
-    const map = new Map<string, { ids: string[]; names: string[] }>();
-    if (!ordersReady) return map;
-    for (const o of orders) {
-      if (o.mediatorId || !o.mediatorName?.trim()) continue;
-      const c = contactForOrder(o, mediators);
-      if (!c) continue;
-      const e = map.get(c.id) ?? { ids: [], names: [] };
-      e.ids.push(o.id);
-      const n = collapseMediatorName(o.mediatorName);
-      if (!e.names.some((x) => mediatorNameKey(x) === mediatorNameKey(n))) e.names.push(n);
-      map.set(c.id, e);
-    }
-    return map;
-  }, [orders, mediators, ordersReady]);
 
   const saveNew = async () => {
     const parsed = normalizeIndianMobile(phone);
@@ -143,16 +121,36 @@ export default function MediatorsPanel() {
     }
   };
 
-  const saveOther = async (m: MediatorRecord) => {
+  // A separate entry with the same name and no number is waiting for confirmation to be folded in.
+  const [foldAsk, setFoldAsk] = useState<{ contactId: string; fold: MediatorRecord } | null>(null);
+
+  const saveOther = async (m: MediatorRecord, confirmedFold = false) => {
     const clean = collapseMediatorName(otherText);
-    const error = otherNameError(mediators, m.id, clean);
-    if (error) { toast.error(error); return; }
+    const fold = foldableMediator(mediators, m.id, clean);
+    if (fold && !confirmedFold) {
+      setFoldAsk({ contactId: m.id, fold });
+      return;
+    }
+    if (!fold) {
+      const error = otherNameError(mediators, m.id, clean);
+      if (error) { toast.error(error); return; }
+    }
     setBusy(m.id);
     try {
       await addOtherName(m.id, clean);
+      setFoldAsk(null);
       setOtherText('');
       setOtherFor(null);
-      toast.success(`${clean} saved as another name of ${m.name}`);
+      if (fold) {
+        try {
+          await deleteMediator(fold.id);
+          toast.success(`${clean} is now under ${m.name}. The separate ${fold.name} entry was deleted.`);
+        } catch {
+          toast.error(`${clean} was added under ${m.name}, but the separate ${fold.name} entry could not be deleted. Delete it from the list.`);
+        }
+      } else {
+        toast.success(`${clean} saved as another name of ${m.name}`);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save');
     } finally {
@@ -167,18 +165,6 @@ export default function MediatorsPanel() {
       toastWithUndo(`${other} removed. Orders keep that name.`, () => addOtherName(m.id, other));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not remove');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const linkEarlier = async (m: MediatorRecord, ids: string[]) => {
-    setBusy(m.id);
-    try {
-      const n = await linkOrdersToMediator(ids, m.id, m.phoneNormalized || null);
-      toast.success(`${n} order${n === 1 ? '' : 's'} linked to ${m.name}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not link the orders');
     } finally {
       setBusy(null);
     }
@@ -205,7 +191,6 @@ export default function MediatorsPanel() {
           <p className="p-5 text-sm text-text-muted">{query ? 'No mediator matches.' : 'No mediators yet.'}</p>
         ) : visible.map((m) => {
           const others = m.otherNames || [];
-          const pending = unlinked.get(m.id);
           const isBusy = busy === m.id;
           return (
             <div key={m.id} className="px-4 py-3 border-b border-dashboard-border last:border-b-0 space-y-2.5">
@@ -283,39 +268,45 @@ export default function MediatorsPanel() {
                     {!otherNamesReady && others.length === 0 && <span className="text-[11px] text-text-muted">{OTHER_NAMES_SETUP_MESSAGE}</span>}
                   </div>
                   {otherFor === m.id && (
-                    <form
-                      className="flex flex-wrap gap-2"
-                      onSubmit={(e) => { e.preventDefault(); void saveOther(m); }}
-                    >
-                      <input
-                        autoFocus
-                        value={otherText}
-                        onChange={(e) => setOtherText(e.target.value)}
-                        maxLength={100}
-                        placeholder={`Another name ${m.name} uses`}
-                        aria-label={`Another name for ${m.name}`}
-                        className={`${inputClass} flex-1 min-w-[10rem]`}
-                      />
-                      <button type="submit" disabled={isBusy || !otherText.trim()} className="px-3 py-2 text-xs rounded-lg bg-accent-blue text-white disabled:opacity-50">{isBusy ? 'Saving…' : 'Add'}</button>
-                      <button type="button" onClick={() => setOtherFor(null)} className={btnSm}>Cancel</button>
-                    </form>
-                  )}
-                  {pending && pending.ids.length > 0 && (
-                    <div className="rounded-lg border border-accent-blue/30 bg-accent-blue/10 p-3 space-y-2">
-                      <p className="text-xs text-text-primary">
-                        {pending.ids.length} earlier order{pending.ids.length === 1 ? ' uses' : 's use'} the name {pending.names.join(', ')} and {pending.ids.length === 1 ? 'is' : 'are'} not linked to {m.name}.
-                      </p>
-                      <p className="text-xs text-text-secondary">
-                        Linking only adds {m.name}&apos;s WhatsApp number{m.phoneDisplay ? ` (${m.phoneDisplay})` : ''} to {pending.ids.length === 1 ? 'that order' : 'these orders'}, so follow-ups go to the right person. The mediator name written on each order stays as it is.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => linkEarlier(m, pending.ids)}
-                        disabled={isBusy}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent-blue text-white disabled:opacity-50"
+                    <div className="space-y-2">
+                      <form
+                        className="flex flex-wrap gap-2"
+                        onSubmit={(e) => { e.preventDefault(); void saveOther(m); }}
                       >
-                        {isBusy ? 'Linking…' : `Link ${pending.ids.length} order${pending.ids.length === 1 ? '' : 's'}`}
-                      </button>
+                        <input
+                          autoFocus
+                          value={otherText}
+                          onChange={(e) => { setOtherText(e.target.value); setFoldAsk(null); }}
+                          maxLength={100}
+                          autoComplete="off"
+                          placeholder={`Another name ${m.name} uses`}
+                          aria-label={`Another name for ${m.name}`}
+                          className={`${inputClass} flex-1 min-w-[10rem]`}
+                        />
+                        <button type="submit" disabled={isBusy || !otherText.trim()} className="px-3 py-2 text-xs rounded-lg bg-accent-blue text-white disabled:opacity-50">{isBusy ? 'Saving…' : 'Add'}</button>
+                        <button type="button" onClick={() => { setOtherFor(null); setFoldAsk(null); }} className={btnSm}>Cancel</button>
+                      </form>
+                      {foldAsk?.contactId === m.id ? (
+                        <div role="alert" className="rounded-lg border border-accent-blue/30 bg-accent-blue/10 p-3 space-y-2 text-xs">
+                          <p className="text-text-primary">
+                            <b>{foldAsk.fold.name}</b> is also saved as a separate mediator with no number. Add it under <b>{m.name}</b> and delete the separate entry?
+                          </p>
+                          <p className="text-text-secondary">Orders keep the name {foldAsk.fold.name} and will show under {m.name}.</p>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => saveOther(m, true)} disabled={isBusy} className="px-3 py-1.5 font-semibold rounded-lg bg-accent-blue text-white disabled:opacity-50">
+                              {isBusy ? 'Saving…' : 'Add and delete separate entry'}
+                            </button>
+                            <button type="button" onClick={() => setFoldAsk(null)} disabled={isBusy} className={btnSm}>Cancel</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <OtherNameSuggestionList
+                          contactId={m.id}
+                          mediators={mediators}
+                          query={otherText}
+                          onPick={(n) => { setOtherText(n); setFoldAsk(null); }}
+                        />
+                      )}
                     </div>
                   )}
                 </div>
@@ -339,6 +330,49 @@ export default function MediatorsPanel() {
           {adding ? 'Saving...' : 'Add mediator'}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Names to pick from while adding an other name, so it matches an existing
+ * entry instead of a new spelling. Rendered only while the add box is open, so
+ * the names written on orders are loaded only then.
+ */
+function OtherNameSuggestionList({
+  contactId,
+  mediators,
+  query,
+  onPick,
+}: {
+  contactId: string;
+  mediators: MediatorRecord[];
+  query: string;
+  onPick: (name: string) => void;
+}) {
+  const { mediatorNames } = useOrderContactNames();
+  const items = useMemo(
+    () => otherNameSuggestions(mediators, contactId, mediatorNames, query),
+    [mediators, contactId, mediatorNames, query],
+  );
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <p className="text-[11px] text-text-muted mb-1">Pick an existing name to avoid typing mistakes</p>
+      <ul className="rounded-lg border border-dashboard-border divide-y divide-dashboard-border overflow-hidden">
+        {items.map((it) => (
+          <li key={it.name}>
+            <button
+              type="button"
+              onClick={() => onPick(it.name)}
+              className="w-full px-3 py-2 text-left text-sm flex items-center justify-between gap-3 hover:bg-accent-blue/10"
+            >
+              <span className="break-words min-w-0 text-text-primary">{it.name}</span>
+              <span className="text-[11px] text-text-muted flex-shrink-0">{it.foldId ? 'saved mediator · no number' : 'used on orders'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
